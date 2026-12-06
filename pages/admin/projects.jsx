@@ -91,21 +91,38 @@ export default function CmsProjects() {
     let mounted = true;
     (async () => {
       const active = getCmsSession();
-      if (!active?.access_token || !active?.user?.id) { router.replace("/admin/login"); return; }
+      if (!active?.access_token || !active?.user?.id) {
+        // Public portfolio inspection: anonymous read access only.
+        try {
+          const rows = await listProjects(null);
+          if (!mounted) return;
+          setRole({ email: "PUBLIC VIEW · READ ONLY" });
+          setProjects(rows);
+        } catch (err) {
+          if (!mounted) return;
+          setError(err.message || "Could not load projects. The Supabase project may still be restricted.");
+        } finally {
+          if (mounted) setLoading(false);
+        }
+        return;
+      }
       try {
         const currentRole = await getMyCmsRole(active);
-        if (!currentRole) { clearCmsSession(); router.replace("/admin/login"); return; }
+        if (!currentRole) { clearCmsSession(); setSession(null); setRole({ email: "PUBLIC VIEW · READ ONLY" }); setLoading(false); return; }
         const rows = await listProjects(active);
         if (!mounted) return;
         setSession(active); setRole(currentRole); setProjects(rows); setLoading(false);
-      } catch {
+      } catch (err) {
+        if (!mounted) return;
         setLoading(false);
+        setError(err.message || "Could not load projects.");
         clearCmsSession();
-        router.replace("/admin/login");
+        setSession(null);
+        setRole({ email: "PUBLIC VIEW · READ ONLY" });
       }
     })();
     return () => { mounted = false; };
-  }, [router]);
+  }, []);
 
   // Heartbeat presence and poll the activity feed. Inactive tabs expire after 45 seconds.
   useEffect(() => {
@@ -518,14 +535,13 @@ export default function CmsProjects() {
                   {onlineUsers.filter(user => user.user_id !== session?.user?.id).length > 3 && <span className={styles.presenceOverflow}>+{onlineUsers.filter(user => user.user_id !== session?.user?.id).length - 3}</span>}
                 </div>
               </div>
-              <button type="button" className={styles.activityButton} onClick={openActivity}>Activity history</button>
-              <button type="button" className={styles.logout} onClick={logout}>Sign out</button>
+              {session && <><button type="button" className={styles.activityButton} onClick={openActivity}>Activity history</button><button type="button" className={styles.logout} onClick={logout}>Sign out</button></>}
               <a className={styles.siteLink} href="/" target="_blank" rel="noreferrer">View website <Icon name="arrow" size={13}/></a>
             </div>
           </header>
           <div className={styles.pageIntro}>
             <div><h1>Projects</h1><p>Your portfolio, in progress and in public.</p></div>
-            <button type="button" className={styles.primaryButton} onClick={()=>setForm(emptyProject())}><Icon name="plus" size={16}/> Add project</button>
+            {session && <button type="button" className={styles.primaryButton} onClick={()=>setForm(emptyProject())}><Icon name="plus" size={16}/> Add project</button>}
           </div>
 
           <div className={styles.overviewRow} aria-label="Project overview">
@@ -540,7 +556,7 @@ export default function CmsProjects() {
 
           <section className={styles.librarySection} aria-labelledby="library-title">
             <div className={styles.libraryHeading}>
-              <div><h2 id="library-title">Your work</h2><p>Browse, edit and publish portfolio projects.</p></div>
+              <div><h2 id="library-title">Your work</h2><p>{session ? "Browse, edit and publish portfolio projects." : "Public read-only view of the project library."}</p></div>
               <div className={styles.libraryCount}>{filtered.length} {filtered.length===1 ? "project" : "projects"}</div>
             </div>
             <div className={styles.libraryToolbar}>
@@ -571,7 +587,7 @@ export default function CmsProjects() {
                     <div className={view==="grid"?styles.projectGrid:styles.projectList}>
                       {group.projects.map(project=>(
                         <article className={styles.projectCard} key={project.id}>
-                          <button type="button" className={styles.projectCardMedia} onClick={()=>setForm({...project,description_blocks:project.description_blocks?.length?project.description_blocks:[""],images:project.images||[]})} aria-label={`Edit ${project.title}`}>
+                          <button type="button" className={styles.projectCardMedia} onClick={()=>session && setForm({...project,description_blocks:project.description_blocks?.length?project.description_blocks:[""],images:project.images||[]})} aria-label={`${session ? "Edit" : "View"} ${project.title}`}>
                             {project.cover_url ? <img src={project.cover_url} alt="" loading="lazy"/> : <span className={styles.mediaFallback}>RGB.</span>}
                             <span className={styles.mediaNumber}>{String(project.sort_order ?? 0).padStart(2,"0")}</span>
                           </button>
@@ -579,11 +595,7 @@ export default function CmsProjects() {
                             <div className={styles.projectCardTitleRow}><h4>{project.title}</h4><span className={project.published?styles.statusLive:styles.statusDraft}>{project.published?"Published":"Draft"}</span></div>
                             <p>{project.subtitle || project.category_title || group.title}</p>
                             <div className={styles.projectCardDetails}><span>{project.year || "Year not set"}</span><span>{project.client || "No client"}</span><span>{project.images?.length || 0} images</span>{onlineUsers.filter(user => user.project_id === project.id && user.user_id !== session?.user?.id).map(user => <span key={user.user_id} className={styles.editingBadge}>Editing · {user.email?.split("@")[0] || "Teammate"}</span>)}</div>
-                            <div className={styles.projectCardActions}>
-                              <button type="button" className={styles.textButton} onClick={()=>setForm({...project,description_blocks:project.description_blocks?.length?project.description_blocks:[""],images:project.images||[]})}>Edit project</button>
-                              <button type="button" className={styles.textButton} onClick={()=>togglePublish(project)}>{project.published?"Unpublish":"Publish"}</button>
-                              <button type="button" className={styles.deleteButton} onClick={()=>handleDelete(project)}>Delete</button>
-                            </div>
+                            {session && <div className={styles.projectCardActions}><button type="button" className={styles.textButton} onClick={()=>setForm({...project,description_blocks:project.description_blocks?.length?project.description_blocks:[""],images:project.images||[]})}>Edit project</button><button type="button" className={styles.textButton} onClick={()=>togglePublish(project)}>{project.published?"Unpublish":"Publish"}</button><button type="button" className={styles.deleteButton} onClick={()=>handleDelete(project)}>Delete</button></div>}
                           </div>
                         </article>
                       ))}
@@ -592,7 +604,7 @@ export default function CmsProjects() {
                 ))}
               </div>
             ) : (
-              <div className={styles.emptyState}><h3>{query?"No matching projects":"Your project library is empty"}</h3><p>{query?"Try a different title, client or category.":"Add a project to start building your portfolio."}</p>{!query&&<button type="button" className={styles.primaryButton} onClick={()=>setForm(emptyProject())}>Add your first project</button>}</div>
+              <div className={styles.emptyState}><h3>{query?"No matching projects":"Your project library is empty"}</h3><p>{query?"Try a different title, client or category.":"Add a project to start building your portfolio."}</p>{!query&&session&&<button type="button" className={styles.primaryButton} onClick={()=>setForm(emptyProject())}>Add your first project</button>}</div>
             )}
           </section>
         </section>
